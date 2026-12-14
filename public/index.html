@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smanga Builder</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell header-inner">
+      <a class="brand" href="/">Smanga <strong>Builder</strong></a>
+      <nav aria-label="页面导航"><a href="#build">构建</a><a href="#history">任务</a><a href="#images">镜像</a><a href="#tests">测试</a><a href="#registries">仓库</a></nav>
+    </div>
+  </header>
+  <main class="shell">
+    <div id="alert" class="alert" role="alert" hidden></div>
+    <section aria-labelledby="host-heading">
+      <div class="heading"><h1 id="host-heading">构建主机</h1><button id="refresh" type="button">刷新主机与镜像</button></div>
+      <dl id="host" class="metrics"><div><dt>Docker Engine</dt><dd>读取中…</dd></div></dl>
+    </section>
+    <div class="build-grid">
+      <section id="build" class="panel" aria-labelledby="build-heading">
+        <h2 id="build-heading">新建构建</h2>
+        <form id="build-form">
+          <div class="fields">
+            <label>前端 · smanga<input id="frontend" name="frontendRef" list="frontend-refs" value="HEAD" maxlength="240" required autocomplete="off"></label>
+            <label>后端 · smanga-adonis<input id="backend" name="backendRef" list="backend-refs" value="HEAD" maxlength="240" required autocomplete="off"></label>
+            <datalist id="frontend-refs"></datalist><datalist id="backend-refs"></datalist>
+          </div>
+          <div class="ref-controls"><span id="ref-status">选择分支、标签，或输入完整提交 SHA。HEAD 使用默认分支。</span><button id="refresh-refs" type="button">刷新版本</button></div>
+          <div class="target">
+            <label>目标平台 <select id="build-platform" name="platform">
+              <option value="linux/amd64">AMD64</option>
+              <option value="linux/arm64">ARM64</option>
+              <option value="linux/amd64,linux/arm64">Buildx 双平台</option>
+            </select></label>
+            <div id="execution" role="status">检测中…</div>
+          </div>
+          <label id="allow-emulation-label" hidden><input id="allow-emulation" type="checkbox"> 本次任务允许模拟构建</label>
+          <button id="enqueue" class="primary" type="submit" disabled>加入构建队列</button>
+        </form>
+      </section>
+      <section id="history" class="panel" aria-labelledby="history-heading">
+        <h2 id="history-heading">构建任务</h2>
+        <div id="jobs" class="jobs">读取中…</div>
+      </section>
+    </div>
+    <section id="build-log" class="panel" aria-labelledby="log-heading" hidden>
+      <div class="heading"><h2 id="log-heading">构建日志</h2><button id="close-log" type="button">收起</button></div>
+      <div id="job-details" class="job-details"></div>
+      <pre id="log" tabindex="0"></pre>
+    </section>
+    <section id="images" class="panel" aria-labelledby="images-heading">
+      <div class="heading"><h2 id="images-heading">宿主机镜像</h2><label class="search">筛选镜像<input id="search" type="search" placeholder="版本、标签、架构或 ID"></label></div>
+      <p id="builder-images" class="muted"></p>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">版本 / 架构</th><th scope="col">标签 / 镜像 ID</th><th scope="col">创建时间</th><th scope="col">总计 / 共享 / 独占</th><th scope="col">容器引用</th><th scope="col">操作</th></tr></thead>
+          <tbody id="image-list"></tbody>
+        </table>
+      </div>
+      <p class="muted">可释放空间随共享层、镜像标签、容器引用和构建缓存变化。</p>
+    </section>
+    <section id="tests" class="panel" aria-labelledby="tests-heading">
+      <h2 id="tests-heading">测试容器</h2>
+      <div id="test-list" class="tests">读取中…</div>
+    </section>
+    <section id="registries" class="panel" aria-labelledby="registries-heading">
+      <div class="heading"><h2 id="registries-heading">远程仓库</h2><button id="refresh-remote" type="button" hidden>刷新标签</button></div>
+      <div id="registry-controls" class="remote-controls" hidden>
+        <label>仓库 <select id="registry-target"></select></label>
+        <label class="search">搜索已加载标签 <input id="registry-search" type="search" placeholder="版本或标签"></label>
+        <button id="merge-index" type="button" hidden>合并多架构索引</button>
+      </div>
+      <p id="registry-notice" class="muted" role="status">读取中…</p>
+      <div class="table-scroll" id="remote-table" hidden>
+        <table>
+          <thead><tr><th scope="col">标签</th><th scope="col">Digest</th><th scope="col">平台</th><th scope="col">更新时间</th><th scope="col">操作</th></tr></thead>
+          <tbody id="remote-tags"></tbody>
+        </table>
+      </div>
+      <button id="next-remote" type="button" hidden>加载更多</button>
+    </section>
+    <section id="transfers" class="panel" aria-labelledby="transfer-heading">
+      <h2 id="transfer-heading">推送与拉取记录</h2>
+      <div id="transfer-list" class="jobs">读取中…</div>
+    </section>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <form method="dialog">
+      <div class="heading"><h2 id="dialog-title"></h2><button value="cancel" formnovalidate autofocus>关闭</button></div>
+      <div id="dialog-content"></div>
+      <button id="dialog-accept" class="danger" value="accept">确认</button>
+    </form>
+  </dialog>
+</body>
+</html>

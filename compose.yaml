@@ -1,0 +1,42 @@
+services:
+  builder:
+    image: smanga-builder:local
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${BUILDER_BIND:-127.0.0.1}:${BUILDER_PORT:-8787}:8787"
+    environment:
+      HOST: 0.0.0.0
+      BUILDER_PASSWORD: "${BUILDER_PASSWORD:?请设置 BUILDER_PASSWORD}"
+      BUILDER_USER: "${BUILDER_USER:-admin}"
+      BUILDER_DATA_DIR: /data
+      BUILDER_DOCKER_DISK: /host-docker-data
+      BUILDER_REGISTRIES_FILE: /run/builder-secrets/registries.json
+      BUILDER_AMD64_BUILDER: "${BUILDER_AMD64_BUILDER:-}"
+      BUILDER_ARM64_BUILDER: "${BUILDER_ARM64_BUILDER:-}"
+      BUILDER_ALLOW_EMULATION: "${BUILDER_ALLOW_EMULATION:-0}"
+      DOCKER_CONFIG: /builder-docker
+      BUILDER_TEST_BIND: "${BUILDER_TEST_BIND:-127.0.0.1}"
+      SMANGA_FRONTEND_REPO: "${SMANGA_FRONTEND_REPO:-https://github.com/lkw199711/smanga.git}"
+      SMANGA_BACKEND_REPO: "${SMANGA_BACKEND_REPO:-https://github.com/lkw199711/smanga-adonis.git}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - builder-data:/data
+      - builder-docker:/builder-docker
+      - type: bind
+        source: "${DOCKER_DATA_ROOT:-/var/lib/docker}"
+        target: /host-docker-data
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets
+        target: /run/builder-secrets
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  builder-data:
+  builder-docker:
