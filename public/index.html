@@ -11,7 +11,13 @@
   <header class="topbar">
     <div class="shell header-inner">
       <a class="brand" href="/">Smanga <strong>Builder</strong></a>
-      <nav aria-label="页面导航"><a href="#build">构建</a><a href="#history">任务</a><a href="#images">镜像</a><a href="#tests">测试</a><a href="#registries">仓库</a></nav>
+      <nav id="page-nav" aria-label="页面导航">
+        <a href="#build">构建</a>
+        <a href="#history">任务</a>
+        <a href="#images">镜像</a>
+        <a href="#tests">测试</a>
+        <a href="#registries">仓库</a>
+      </nav>
     </div>
   </header>
   <main class="shell">
@@ -21,16 +27,20 @@
       <dl id="host" class="metrics"><div><dt>Docker Engine</dt><dd>读取中…</dd></div></dl>
     </section>
     <div class="build-grid">
-      <section id="build" class="panel" aria-labelledby="build-heading">
+      <section id="build" class="panel" aria-labelledby="build-heading" tabindex="-1">
         <h2 id="build-heading">新建构建</h2>
         <form id="build-form">
+          <label class="target">构建方式 <select id="build-mode" name="mode">
+            <option value="full">完整构建</option>
+            <option value="fast">快速构建</option>
+          </select></label>
           <div class="fields">
             <label>前端 · smanga<input id="frontend" name="frontendRef" list="frontend-refs" value="HEAD" maxlength="240" required autocomplete="off"></label>
             <label>后端 · smanga-adonis<input id="backend" name="backendRef" list="backend-refs" value="HEAD" maxlength="240" required autocomplete="off"></label>
             <datalist id="frontend-refs"></datalist><datalist id="backend-refs"></datalist>
           </div>
           <div class="ref-controls"><span id="ref-status">选择分支、标签，或输入完整提交 SHA。HEAD 使用默认分支。</span><button id="refresh-refs" type="button">刷新版本</button></div>
-          <div class="target">
+          <div id="full-target" class="target">
             <label>目标平台 <select id="build-platform" name="platform">
               <option value="linux/amd64">AMD64</option>
               <option value="linux/arm64">ARM64</option>
@@ -39,10 +49,17 @@
             <div id="execution" role="status">检测中…</div>
           </div>
           <label id="allow-emulation-label" hidden><input id="allow-emulation" type="checkbox"> 本次任务允许模拟构建</label>
+          <div id="fast-target" class="target" hidden>
+            <label class="baseline-field">ACR 稳定基线<input id="fast-baseline" name="baseline" list="baseline-tags" placeholder="标签或 sha256 摘要" maxlength="128" autocomplete="off" disabled></label>
+            <datalist id="baseline-tags"></datalist>
+            <button id="load-baselines" type="button" hidden>读取基线标签</button>
+            <span id="fast-availability" class="muted" role="status"></span>
+            <span id="baseline-status" class="muted" role="status"></span>
+          </div>
           <button id="enqueue" class="primary" type="submit" disabled>加入构建队列</button>
         </form>
       </section>
-      <section id="history" class="panel" aria-labelledby="history-heading">
+      <section id="history" class="panel" aria-labelledby="history-heading" tabindex="-1">
         <h2 id="history-heading">构建任务</h2>
         <div id="jobs" class="jobs">读取中…</div>
       </section>
@@ -52,7 +69,7 @@
       <div id="job-details" class="job-details"></div>
       <pre id="log" tabindex="0"></pre>
     </section>
-    <section id="images" class="panel" aria-labelledby="images-heading">
+    <section id="images" class="panel" aria-labelledby="images-heading" tabindex="-1">
       <div class="heading"><h2 id="images-heading">宿主机镜像</h2><label class="search">筛选镜像<input id="search" type="search" placeholder="版本、标签、架构或 ID"></label></div>
       <p id="builder-images" class="muted"></p>
       <div class="table-scroll">
@@ -63,11 +80,11 @@
       </div>
       <p class="muted">可释放空间随共享层、镜像标签、容器引用和构建缓存变化。</p>
     </section>
-    <section id="tests" class="panel" aria-labelledby="tests-heading">
+    <section id="tests" class="panel" aria-labelledby="tests-heading" tabindex="-1">
       <h2 id="tests-heading">测试容器</h2>
       <div id="test-list" class="tests">读取中…</div>
     </section>
-    <section id="registries" class="panel" aria-labelledby="registries-heading">
+    <section id="registries" class="panel" aria-labelledby="registries-heading" tabindex="-1">
       <div class="heading"><h2 id="registries-heading">远程仓库</h2><button id="refresh-remote" type="button" hidden>刷新标签</button></div>
       <div id="registry-controls" class="remote-controls" hidden>
         <label>仓库 <select id="registry-target"></select></label>

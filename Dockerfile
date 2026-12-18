@@ -1,5 +1,5 @@
 FROM docker:29-cli
-RUN apk add --no-cache nodejs skopeo
+RUN apk add --no-cache nodejs npm git skopeo
 LABEL io.smanga.builder.kind=builder
 WORKDIR /app
 COPY src ./src

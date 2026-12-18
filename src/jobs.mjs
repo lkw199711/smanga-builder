@@ -84,6 +84,7 @@ export function buildQueue(data, repositories, build = buildProduct) {
       const targets = buildPlatforms(input.platform)
       const job = {
         id: randomUUID(), platform: input.platform, plan, allowEmulation: input.allowEmulation === true,
+        ...(input.mode === 'fast' ? { mode: 'fast', baseline: input.baseline } : {}),
         outputs: targets.map(platform => ({ platform, status: 'queued' })),
         frontendRef: validateRef(input.frontendRef), backendRef: validateRef(input.backendRef),
         status: 'queued', createdAt: now(),
@@ -119,18 +120,18 @@ export function buildQueue(data, repositories, build = buildProduct) {
   }
 }
 
-async function buildProduct(job, workspace, repositories, log, record) {
+export async function buildProduct(job, workspace, repositories, log, record, sources) {
   const targets = buildPlatforms(job.platform)
   log(`[检查] Buildx ${targets.join(' + ')}\n`)
   const plan = confirmPlan(targets, (await host()).routes, job.plan, job.allowEmulation)
   record({ plan })
   log(`[拉取前端] ${job.frontendRef}\n`)
-  const frontend = await exportSource(repositories.frontend, job.frontendRef, workspace, 'frontend', frontendSha => {
+  const frontend = sources?.frontend ?? await exportSource(repositories.frontend, job.frontendRef, workspace, 'frontend', frontendSha => {
     record({ frontendSha })
     log(`前端提交 ${frontendSha}\n`)
   })
   log(`[拉取后端] ${job.backendRef}\n`)
-  const backend = await exportSource(repositories.backend, job.backendRef, workspace, 'backend', backendSha => {
+  const backend = sources?.backend ?? await exportSource(repositories.backend, job.backendRef, workspace, 'backend', backendSha => {
     record({ backendSha })
     log(`后端提交 ${backendSha}\n`)
   })
@@ -169,6 +170,7 @@ export async function buildVariant(job, { platform, tag }, route, { frontend, ba
   await execute(['buildx', 'build', '--builder', route.builder, '--platform', platform, '--progress', 'plain',
     '--load', '--provenance=false', '--sbom=false', '--file', dockerfile, '--build-context', `smanga_adonis_source=${backend}`, '--tag', tag,
     '--label', productLabel, '--label', `org.opencontainers.image.version=${version}`,
+    ...(job.runtime ? ['--label', `io.smanga.builder.runtime=${job.runtime}`] : []),
     '--label', `io.smanga.builder.frontend=${job.frontendSha}`, '--label', `io.smanga.builder.backend=${job.backendSha}`,
     frontend], { log, timeout: 0 })
   const image = JSON.parse(await execute(['image', 'inspect', '--format', '{{json .}}', tag]))

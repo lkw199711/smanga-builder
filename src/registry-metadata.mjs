@@ -29,6 +29,28 @@ async function request(url, options, stage, allowChallenge = false) {
   throw new Problem(status, `${stage}：${reason}`)
 }
 
+export async function registryBearer(registry, challenge, stage) {
+  const host = registry.id === 'hub' ? 'registry-1.docker.io' : registry.host
+  const attributes = Object.fromEntries([...challenge.matchAll(/(realm|service)="([^"]+)"/gi)]
+    .map(match => [match[1].toLowerCase(), match[2]]))
+  if (!/^Bearer\s/i.test(challenge) || !attributes.realm) throw new Problem(401, `${stage}：仓库拒绝当前凭证`)
+  let endpoint
+  try { endpoint = new URL(attributes.realm) } catch { throw new Problem(502, `${stage}：仓库返回无效的认证地址`) }
+  const recognized = registry.id === 'hub' ? endpoint.host === 'auth.docker.io'
+    : endpoint.host === host || (!endpoint.port && endpoint.hostname.endsWith('.aliyuncs.com'))
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || !recognized) {
+    throw new Problem(502, `${stage}：仓库返回未受信任的认证地址`)
+  }
+  if (attributes.service) endpoint.searchParams.set('service', attributes.service)
+  endpoint.searchParams.set('scope', `repository:${registry.namespace}/${registry.image}:pull,push`)
+  const authorization = `Basic ${Buffer.from(`${registry.username}:${registry.password}`).toString('base64')}`
+  const login = await request(endpoint.href, { headers: { Authorization: authorization } }, `${stage} / 仓库认证`)
+  const tokens = await login.json()
+  const token = tokens.token || tokens.access_token
+  if (typeof token !== 'string' || !token) throw new Problem(502, `${stage}：仓库未返回可用的发布令牌`)
+  return `Bearer ${token}`
+}
+
 export async function putRegistryIndex(registry, tag, sources) {
   const stage = `${registry.name} / 写入多架构索引 ${tag}`
   const host = registry.id === 'hub' ? 'registry-1.docker.io' : registry.host
@@ -45,23 +67,8 @@ export async function putRegistryIndex(registry, tag, sources) {
   if (response.status === 401) {
     const challenge = response.headers.get('www-authenticate') || ''
     await response.body?.cancel().catch(() => {})
-    const attributes = Object.fromEntries([...challenge.matchAll(/(realm|service)="([^"]+)"/gi)]
-      .map(match => [match[1].toLowerCase(), match[2]]))
-    if (!/^Bearer\s/i.test(challenge) || !attributes.realm) throw new Problem(401, `${stage}：仓库拒绝当前凭证`)
-    let endpoint
-    try { endpoint = new URL(attributes.realm) } catch { throw new Problem(502, `${stage}：仓库返回无效的认证地址`) }
-    const recognized = registry.id === 'hub' ? endpoint.host === 'auth.docker.io'
-      : endpoint.host === host || (!endpoint.port && endpoint.hostname.endsWith('.aliyuncs.com'))
-    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || !recognized) {
-      throw new Problem(502, `${stage}：仓库返回未受信任的认证地址`)
-    }
-    if (attributes.service) endpoint.searchParams.set('service', attributes.service)
-    endpoint.searchParams.set('scope', `repository:${repository}:pull,push`)
-    const login = await request(endpoint.href, { headers: { Authorization: authorization } }, `${stage} / 仓库认证`)
-    const tokens = await login.json()
-    const token = tokens.token || tokens.access_token
-    if (typeof token !== 'string' || !token) throw new Problem(502, `${stage}：仓库未返回可用的发布令牌`)
-    response = await request(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } }, stage)
+    const bearer = await registryBearer(registry, challenge, stage)
+    response = await request(url, { ...options, headers: { ...options.headers, Authorization: bearer } }, stage)
   }
   const digest = response.headers.get('docker-content-digest')
   await response.body?.cancel().catch(() => {})

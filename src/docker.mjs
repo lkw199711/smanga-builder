@@ -7,10 +7,11 @@ export const productLabel = 'io.smanga.builder.kind=product'
 export const testLabel = 'io.smanga.builder.kind=test'
 const imageId = /^sha256:[a-f0-9]{64}$/
 const containerId = /^[a-f0-9]{64}$/
-export const dockerSocket = () => process.env.BUILDER_DOCKER_SOCKET || '/var/run/docker.sock'
+export const dockerSocket = () => process.env.BUILDER_DOCKER_SOCKET || (process.platform === 'win32' ? '\\\\.\\pipe\\docker_engine' : '/var/run/docker.sock')
+const dockerHost = () => process.platform === 'win32' ? `npipe://${dockerSocket().replaceAll('\\', '/')}` : `unix://${dockerSocket()}`
 
 export function docker(args, options) {
-  return run('docker', ['--host', `unix://${dockerSocket()}`, ...args], options)
+  return run('docker', ['--host', dockerHost(), ...args], options)
 }
 
 function engineRequest(path) {
@@ -61,7 +62,7 @@ async function inspectBuilder(builder, local, bootstrap) {
       throw new Error('请为此平台配置仅含一个 Docker 节点的 builder')
     }
     const [node] = nodes
-    const localEndpoint = builder === 'default' || ['default', `unix://${dockerSocket()}`].includes(node.endpoint)
+    const localEndpoint = builder === 'default' || ['default', dockerHost()].includes(node.endpoint)
     const details = localEndpoint ? local : await inspectNode(node.endpoint)
     return { ...node, builder, driver, os: details.OSType, arch: architecture(details.Architecture) }
   } catch (error) {

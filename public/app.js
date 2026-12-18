@@ -9,6 +9,9 @@ let routes = {}
 let submitting = false
 let inventoryRequest
 let registries = []
+let registriesLoaded = false
+let baselineTags = []
+let baselineCursor
 let remoteEntries = []
 let remotePage = 0
 let remoteNext = false
@@ -49,6 +52,13 @@ function alertUser(message) {
   $('#alert').hidden = !message
 }
 
+function updateNavigation() {
+  for (const link of document.querySelectorAll('#page-nav a')) {
+    if (link.hash === location.hash) link.setAttribute('aria-current', 'location')
+    else link.removeAttribute('aria-current')
+  }
+}
+
 async function api(path, input) {
   const response = await fetch(`/api/${path}`, input === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Smanga-Builder': '1' }, body: JSON.stringify(input),
@@ -64,7 +74,25 @@ function metric(label, value) {
   return element
 }
 
+const fastMode = () => $('#build-mode').value === 'fast'
+const acrTarget = () => registries.find(registry => registry.id === 'acr' && registry.canPush)
+const jobMode = job => job.mode === 'fast' ? '快速构建' : '完整构建'
+
 function updateEnqueue() {
+  const fast = fastMode()
+  const baseline = $('#fast-baseline')
+  $('#full-target').hidden = fast
+  $('#build-platform').disabled = fast
+  $('#fast-target').hidden = !fast
+  baseline.disabled = !fast
+  baseline.required = fast
+  if (fast) {
+    $('#allow-emulation-label').hidden = true
+    $('#enqueue').textContent = '构建并发布到 ACR'
+    $('#enqueue').disabled = submitting || !acrTarget() || !baseline.value.trim()
+    return
+  }
+  $('#enqueue').textContent = '加入构建队列'
   const targets = $('#build-platform').value.split(',')
   const selected = targets.map(platform => routes[platform])
   const emulated = selected.some(route => route?.mode === 'emulated')
@@ -92,10 +120,42 @@ async function refreshHost() {
         builder.error || `${builder.name} · ${archName(builder.arch)} · ${builder.platforms.join('、') || '未检测到平台'}`)))
     routes = host.routes
   } catch (error) {
-    $('#host').replaceChildren(metric('Docker Engine', '连接失败'))
-    alertUser(`Docker Engine 连接失败\n${error.message}`)
+    $('#host').replaceChildren(metric('Docker Engine', dockerStatus(error)))
   } finally {
     updateEnqueue()
+  }
+}
+
+function dockerStatus(error) {
+  return /ENOENT|ECONNREFUSED/.test(error.message) ? '未连接，可使用快速构建。' : `连接失败 · ${error.message}`
+}
+
+function updateFastAvailability() {
+  const acr = acrTarget()
+  $('#fast-availability').textContent = acr ? `AMD64 与 ARM64 将发布到 ${acr.repository}`
+    : registriesLoaded ? '请在服务端配置阿里云 ACR 发布凭证。' : '正在读取仓库配置…'
+  $('#load-baselines').hidden = !acr || (baselineTags.length > 0 && !baselineCursor)
+  updateEnqueue()
+}
+
+async function loadBaselines() {
+  const control = $('#load-baselines')
+  control.disabled = true
+  const status = $('#baseline-status')
+  status.textContent = '正在读取 ACR 标签…'
+  try {
+    const query = baselineCursor ? `?${new URLSearchParams({ after: baselineCursor })}` : ''
+    const { tags, next } = await api(`fast-baselines${query}`)
+    baselineTags = [...new Set([...baselineTags, ...tags])].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    baselineCursor = next
+    $('#baseline-tags').replaceChildren(...baselineTags.map(tag => new Option('', tag)))
+    control.textContent = next ? '加载更多标签' : '读取基线标签'
+    status.textContent = baselineTags.length ? '' : '没有可选标签，可手动输入基线摘要。'
+    updateFastAvailability()
+  } catch (error) {
+    status.textContent = `${error.message}。可直接输入基线标签或摘要。`
+  } finally {
+    control.disabled = false
   }
 }
 
@@ -124,7 +184,8 @@ function showJobs() {
   const focusedJob = list.contains(document.activeElement) ? document.activeElement.dataset.job : undefined
   list.replaceChildren(...jobs.map(job => {
     const row = node('div', '', 'job')
-    const choice = button(`${job.version || '构建'} · ${job.frontendRef} / ${job.backendRef} · ${date(job.createdAt)}`, () => viewJob(job.id))
+    const choice = button([jobMode(job), job.version, `${job.frontendRef} / ${job.backendRef}`, date(job.createdAt)]
+      .filter(Boolean).join(' · '), () => viewJob(job.id))
     choice.dataset.job = job.id
     choice.setAttribute('aria-pressed', String(job.id === selectedJob))
     row.append(choice, node('span', states[job.status], `status ${job.status}`))
@@ -150,13 +211,14 @@ async function refreshLog() {
   const { text, tail } = await api(`jobs/${id}/logs`)
   if (selectedJob !== id) return
   $('#job-details').replaceChildren(...[
-    `${states[job.status]} · ${job.platform}${job.tag ? ` · ${job.tag}` : ''}`,
+    [jobMode(job), states[job.status], job.platform, job.tag, job.digest].filter(Boolean).join(' · '),
+    job.baseline && ['基线', job.baseline, job.baselineDigest].filter(Boolean).join(' · '),
     job.frontendSha && `前端 ${job.frontendSha}`, job.backendSha && `后端 ${job.backendSha}`,
     ...(job.outputs || []).map(output => {
       const route = job.plan?.[output.platform]
       const state = output.status === 'queued' && job.status === 'failed' ? '未执行' : states[output.status]
       return [output.platform, state, route && `${route.mode === 'native' ? '原生' : '模拟'} ${route.node}`,
-        output.tag, output.imageId, output.error].filter(Boolean).join(' · ')
+        output.tag, output.imageId || output.digest, output.error].filter(Boolean).join(' · ')
     }),
     !job.outputs && job.imageId && `镜像 ${job.imageId}`, job.error && `失败原因：${job.error}`,
     tail && '显示日志末尾',
@@ -172,6 +234,12 @@ async function refreshLog() {
 function refreshInventory() {
   inventoryRequest ??= loadInventory().finally(() => { inventoryRequest = undefined })
   return inventoryRequest
+}
+
+function showInventoryError(error) {
+  const message = dockerStatus(error)
+  $('#builder-images').textContent = `宿主机镜像无法读取。${message}`
+  $('#test-list').textContent = '测试容器需要连接 Docker Engine。'
 }
 
 async function loadInventory() {
@@ -333,7 +401,13 @@ async function confirmPush(image) {
 }
 
 async function loadRegistries() {
-  registries = await api('registries')
+  try {
+    registries = await api('registries')
+  } finally {
+    registriesLoaded = true
+    updateFastAvailability()
+  }
+  if (fastMode() && acrTarget()) loadBaselines()
   showImages()
   if (!registries.length) {
     $('#registry-notice').textContent = '尚未配置远程仓库。部署时可在 secrets/registries.json 添加 Docker Hub 或阿里云 ACR。'
@@ -505,7 +579,8 @@ $('#build-form').addEventListener('submit', async event => {
   alertUser('')
   try {
     const data = Object.fromEntries([...new FormData(event.currentTarget)].map(([key, value]) => [key, value.trim()]))
-    const job = await api('jobs', { ...data, plan: routes, allowEmulation: $('#allow-emulation').checked })
+    const job = await api('jobs', data.mode === 'fast' ? data
+      : { ...data, plan: routes, allowEmulation: $('#allow-emulation').checked })
     jobs = [job, ...jobs.filter(item => item.id !== job.id)]
     await viewJob(job.id)
   } catch (error) {
@@ -522,6 +597,12 @@ $('#close-log').addEventListener('click', () => {
 })
 $('#search').addEventListener('input', showImages)
 $('#refresh-refs').addEventListener('click', refreshRefs)
+$('#build-mode').addEventListener('change', () => {
+  updateFastAvailability()
+  if (fastMode() && acrTarget() && !baselineTags.length && !$('#load-baselines').disabled) loadBaselines()
+})
+$('#fast-baseline').addEventListener('input', updateEnqueue)
+$('#load-baselines').addEventListener('click', loadBaselines)
 $('#refresh-remote').addEventListener('click', () => loadRemote(true))
 $('#next-remote').addEventListener('click', () => loadRemote(false))
 $('#registry-target').addEventListener('change', () => loadRemote(true))
@@ -539,13 +620,14 @@ $('#build-platform').addEventListener('change', () => {
 $('#allow-emulation').addEventListener('change', updateEnqueue)
 $('#refresh').addEventListener('click', async () => {
   alertUser('')
-  await Promise.all([refreshHost(), refreshInventory().catch(error => alertUser(error.message))])
+  await Promise.all([refreshHost(), refreshInventory().catch(showInventoryError)])
 })
 
 async function pollJobs() {
   try {
     const latest = await api('jobs')
     const becameReady = latest.some(job => {
+      if (job.mode === 'fast') return false
       const previous = jobs.find(item => item.id === job.id)
       return previous && ((job.status === 'succeeded' && previous.status !== 'succeeded')
         || job.outputs?.some(output => output.imageId && !previous.outputs?.some(item => item.imageId === output.imageId)))
@@ -554,7 +636,7 @@ async function pollJobs() {
       jobs = latest
       showJobs()
     }
-    if (becameReady) refreshInventory().catch(error => alertUser(error.message))
+    if (becameReady) refreshInventory().catch(showInventoryError)
     await refreshLog()
   } catch (error) {
     alertUser(error.message)
@@ -563,9 +645,11 @@ async function pollJobs() {
   }
 }
 
+window.addEventListener('hashchange', updateNavigation)
+updateNavigation()
 showJobs()
 refreshHost()
-refreshInventory().catch(error => alertUser(`读取镜像失败\n${error.message}`))
+refreshInventory().catch(showInventoryError)
 refreshRefs()
 pollJobs()
 loadRegistries().catch(error => { $('#registry-notice').textContent = error.message })

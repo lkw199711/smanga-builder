@@ -6,10 +6,12 @@ import { resolve } from 'node:path'
 import { loadEnvFile } from 'node:process'
 import { host, inventory, managedImage, manageTest, removeProduct, startTest } from './docker.mjs'
 import { indexInput, previewIndex } from './indexes.mjs'
-import { buildQueue } from './jobs.mjs'
-import { buildPlatforms, confirmPlan } from './platforms.mjs'
+import { buildProduct, buildQueue } from './jobs.mjs'
+import { buildPlatforms, confirmPlan, dualPlatform } from './platforms.mjs'
 import { Problem } from './process.mjs'
 import { listTags, loadRegistries, previewTag, registrySummary, removeRemoteTag } from './registries.mjs'
+import { buildFastProduct, validateBaseline } from './release.mjs'
+import { releaseRegistry } from './release-registry.mjs'
 import { listRefs, validateRepository } from './source.mjs'
 import { transferQueue } from './transfers.mjs'
 
@@ -33,8 +35,10 @@ const repositories = {
   backend: validateRepository(process.env.SMANGA_BACKEND_REPO || 'https://github.com/lkw199711/smanga-adonis.git'),
 }
 const data = resolve(process.env.BUILDER_DATA_DIR || 'data')
-const queue = buildQueue(data, repositories)
 const registries = await loadRegistries(resolve(process.env.BUILDER_REGISTRIES_FILE || 'secrets/registries.json'))
+const queue = buildQueue(data, repositories, (job, workspace, repos, log, record) => job.mode === 'fast'
+  ? buildFastProduct(job, workspace, repos, log, record, registries.acr)
+  : buildProduct(job, workspace, repos, log, record))
 const transfers = transferQueue(data, registries)
 const deletingTags = new Set()
 const hash = value => createHash('sha256').update(value).digest()
@@ -50,6 +54,11 @@ function registry(id) {
   const found = registries[id]
   if (!found) throw new Problem(404, '该仓库尚未配置')
   return found
+}
+
+function fastRegistry() {
+  if (!registries.acr?.username) throw new Problem(409, '快速构建需要配置阿里云 ACR 发布凭证')
+  return registries.acr
 }
 
 function pageNumber(search) {
@@ -114,6 +123,9 @@ async function handle(req, res) {
     if (pathname === '/api/host') return send(res, await host())
     if (pathname === '/api/inventory') return send(res, await inventory())
     if (pathname === '/api/jobs') return send(res, queue.list())
+    if (pathname === '/api/fast-baselines') {
+      return send(res, await releaseRegistry(fastRegistry()).listBaselines(searchParams.get('after')))
+    }
     if (pathname === '/api/registries') return send(res, Object.values(registries).map(registrySummary))
     if (pathname === '/api/transfers') return send(res, transfers.list())
     const remoteMatch = pathname.match(/^\/api\/registries\/(hub|acr)\/tags(?:\/([\w.-]+))?$/)
@@ -135,6 +147,10 @@ async function handle(req, res) {
     if (req.headers['x-smanga-builder'] !== '1') throw new Problem(403, '请求缺少操作校验头')
     if (pathname === '/api/jobs') {
       const input = await body(req)
+      if (input.mode === 'fast') {
+        fastRegistry()
+        return send(res, queue.enqueue({ ...input, platform: dualPlatform, baseline: validateBaseline(input.baseline) }), 202)
+      }
       const targets = buildPlatforms(input.platform)
       const plan = confirmPlan(targets, (await host()).routes, input.plan, input.allowEmulation)
       return send(res, queue.enqueue(input, plan), 202)
